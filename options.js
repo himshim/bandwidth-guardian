@@ -29,7 +29,8 @@ function showToast(msg, type = "") {
   clearTimeout(toastTimer);
   toastEl.textContent = msg;
   toastEl.className   = ["toast", "show", type].filter(Boolean).join(" ");
-  toastTimer = setTimeout(() => { toastEl.className = "toast"; }, type === "err" ? 3500 : 1800);
+  // Provide ample reading time per WCAG guidelines (3s normal, 5s errors)
+  toastTimer = setTimeout(() => { toastEl.className = "toast"; }, type === "err" ? 5000 : 3000);
 }
 
 // ── Formatting ────────────────────────────────────────────────────────────────
@@ -46,8 +47,11 @@ function fmtBytes(n) {
 
 // Quality presets: highlight the button whose value matches, or none for custom.
 function setQualityUI(q) {
-  qualityPresets.forEach(b => b.classList.toggle("active", Number(b.dataset.q) === q));
-  // Keep custom field in sync
+  qualityPresets.forEach(b => {
+    const active = Number(b.dataset.q) === q;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+  });
   if (!QUALITY_PRESETS.includes(q)) {
     customQualityEl.value = q;
   } else {
@@ -57,7 +61,11 @@ function setQualityUI(q) {
 
 // Width presets: same pattern.
 function setWidthUI(w) {
-  widthPresets.forEach(b => b.classList.toggle("active", Number(b.dataset.w) === w));
+  widthPresets.forEach(b => {
+    const active = Number(b.dataset.w) === w;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+  });
   if (!WIDTH_PRESETS.includes(w)) {
     customWidthEl.value = w;
   } else {
@@ -84,9 +92,11 @@ function readWidth() {
 // ── Load ──────────────────────────────────────────────────────────────────────
 
 async function load() {
-  const d = await chrome.storage.sync.get(DEFAULTS);
+  const d = await chrome.storage.local.get(DEFAULTS);
   enabledEl.checked   = !!d.enabled;
+  enabledEl.setAttribute("aria-checked", !!d.enabled ? "true" : "false");
   grayscaleEl.checked = !!d.grayscale;
+  grayscaleEl.setAttribute("aria-checked", !!d.grayscale ? "true" : "false");
   proxyBaseEl.value   = d.proxyBase     || "";
   excludeEl.value     = d.excludeDomains || "";
   proxyBaseEl.classList.remove("invalid");
@@ -106,8 +116,11 @@ load();
 
 qualityPresets.forEach(btn => {
   btn.addEventListener("click", () => {
-    qualityPresets.forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
+    qualityPresets.forEach(b => {
+      const isTarget = b === btn;
+      b.classList.toggle("active", isTarget);
+      b.setAttribute("aria-pressed", isTarget ? "true" : "false");
+    });
     customQualityEl.value = ""; // preset takes priority; clear custom
   });
 });
@@ -116,7 +129,10 @@ qualityPresets.forEach(btn => {
 customQualityEl.addEventListener("input", () => {
   const v = parseInt(customQualityEl.value, 10);
   if (!isNaN(v) && v >= 1 && v <= 100) {
-    qualityPresets.forEach(b => b.classList.remove("active"));
+    qualityPresets.forEach(b => {
+      b.classList.remove("active");
+      b.setAttribute("aria-pressed", "false");
+    });
   } else if (customQualityEl.value === "") {
     // Restore nearest preset highlight when field is cleared
     setQualityUI(DEFAULTS.quality);
@@ -127,8 +143,11 @@ customQualityEl.addEventListener("input", () => {
 
 widthPresets.forEach(btn => {
   btn.addEventListener("click", () => {
-    widthPresets.forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
+    widthPresets.forEach(b => {
+      const isTarget = b === btn;
+      b.classList.toggle("active", isTarget);
+      b.setAttribute("aria-pressed", isTarget ? "true" : "false");
+    });
     customWidthEl.value = "";
   });
 });
@@ -136,7 +155,10 @@ widthPresets.forEach(btn => {
 customWidthEl.addEventListener("input", () => {
   const v = parseInt(customWidthEl.value, 10);
   if (!isNaN(v) && v >= 0) {
-    widthPresets.forEach(b => b.classList.remove("active"));
+    widthPresets.forEach(b => {
+      b.classList.remove("active");
+      b.setAttribute("aria-pressed", "false");
+    });
   } else if (customWidthEl.value === "") {
     setWidthUI(DEFAULTS.maxWidth);
   }
@@ -146,12 +168,16 @@ customWidthEl.addEventListener("input", () => {
 // These two feel like instant switches; everything else uses the Save button.
 
 enabledEl.addEventListener("change", async () => {
-  await chrome.storage.sync.set({ enabled: !!enabledEl.checked });
-  showToast(enabledEl.checked ? "Compression enabled" : "Compression disabled", "ok");
+  const checked = !!enabledEl.checked;
+  enabledEl.setAttribute("aria-checked", checked ? "true" : "false");
+  await chrome.storage.local.set({ enabled: checked });
+  showToast(checked ? "Compression enabled" : "Compression disabled", "ok");
 });
 
 grayscaleEl.addEventListener("change", async () => {
-  await chrome.storage.sync.set({ grayscale: !!grayscaleEl.checked });
+  const checked = !!grayscaleEl.checked;
+  grayscaleEl.setAttribute("aria-checked", checked ? "true" : "false");
+  await chrome.storage.local.set({ grayscale: checked });
   showToast("Reload the page to apply", "warn");
 });
 
@@ -176,7 +202,7 @@ async function save() {
   }
   proxyBaseEl.classList.remove("invalid");
 
-  await chrome.storage.sync.set({
+  await chrome.storage.local.set({
     proxyBase,
     quality:        readQuality(),
     maxWidth:       readWidth(),
@@ -189,7 +215,7 @@ async function save() {
 // ── Reset ─────────────────────────────────────────────────────────────────────
 
 async function resetAll() {
-  await chrome.storage.sync.set(DEFAULTS);
+  await chrome.storage.local.set(DEFAULTS);
   await load();
   showToast("Reset to defaults");
 }
@@ -225,6 +251,7 @@ async function testProxy() {
   const orig = testProxyBtn.textContent;
   testProxyBtn.textContent = "Testing…";
   testProxyBtn.disabled    = true;
+  testProxyBtn.setAttribute("aria-busy", "true");
 
   try {
     const res  = await fetchWithTimeout(url, 8000);
@@ -245,6 +272,7 @@ async function testProxy() {
   } finally {
     testProxyBtn.textContent = orig;
     testProxyBtn.disabled    = false;
+    testProxyBtn.removeAttribute("aria-busy");
   }
 }
 
@@ -257,6 +285,26 @@ testProxyBtn.addEventListener("click", testProxy);
 
 proxyBaseEl.addEventListener("input", () => proxyBaseEl.classList.remove("invalid"));
 
-[proxyBaseEl, excludeEl, customQualityEl, customWidthEl].forEach(el => {
-  el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+// Enter key saves on single-line inputs (exclude textarea so newlines are preserved)
+[proxyBaseEl, customQualityEl, customWidthEl].forEach(el => {
+  el.addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      save();
+    }
+  });
+});
+
+// Textarea supports Ctrl+Enter or Cmd+Enter for power-user quick save
+excludeEl.addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    save();
+  }
+});
+
+// ── Live storage synchronization ──────────────────────────────────────────────
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  load();
 });

@@ -1,41 +1,35 @@
-name: Build
+name: CI & PR Build Verification
 
 on:
-  release:
-    types: [published]
   pull_request:
+    branches: [main]
+  push:
     branches: [main]
 
 jobs:
-  build:
+  verify:
+    name: Test & Build Verification
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get version from manifest
-        id: version
-        run: echo "version=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")" >> $GITHUB_OUTPUT
-
-      - name: Build extension zip
-        run: |
-          zip -r bandwidth-guardian-${{ steps.version.outputs.version }}.zip \
-            manifest.json \
-            defaults.js \
-            service-worker.js \
-            content.js \
-            prehook.js \
-            popup.html \
-            popup.js \
-            options.html \
-            options.js \
-            _locales \
-            icons
-
-      - name: Attach zip to release
-        uses: softprops/action-gh-release@v2
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          files: bandwidth-guardian-*.zip
+          python-version: '3.11'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Test Suites
+        run: |
+          node test-health-check.js
+          node test-proxy-provider.js
+
+      - name: Deterministic Build Pipeline
+        run: |
+          python build.py

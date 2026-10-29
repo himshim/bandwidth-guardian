@@ -2,17 +2,25 @@ import { DEFAULTS } from "./defaults.js";
 
 const $ = id => document.getElementById(id);
 
-const enabledEl   = $("enabled");
-const grayscaleEl = $("grayscale");
-const ctrlCard    = $("ctrlCard");
-const headerSub   = $("headerSub");
-const nudge       = $("nudge");
-const reloadBtn   = $("reloadBtn");
-const siteNameEl  = $("siteName");
-const sitePillEl  = $("sitePill");
-const excludeBtn  = $("excludeBtn");
-const settingsBtn = $("settingsBtn");
-const presetBtns  = Array.from(document.querySelectorAll("#qualityPresets .preset"));
+const enabledEl      = $("enabled");
+const grayscaleEl    = $("grayscale");
+const ctrlCard       = $("ctrlCard");
+const headerSub      = $("headerSub");
+const nudge          = $("nudge");
+const reloadBtn      = $("reloadBtn");
+const siteNameEl     = $("siteName");
+const sitePillEl     = $("sitePill");
+const excludeBtn     = $("excludeBtn");
+const settingsBtn    = $("settingsBtn");
+const presetBtns     = Array.from(document.querySelectorAll("#qualityPresets .preset"));
+
+// Telemetry DOM elements
+const statOptimizedEl = $("statOptimized");
+const statSavedEl     = $("statSaved");
+const statReductionEl = $("statReduction");
+const statTodayEl     = $("statToday");
+const statSessionEl   = $("statSession");
+const resetStatsBtn   = $("resetStatsBtn");
 
 const PRESETS = [20, 40, 80];
 
@@ -28,6 +36,14 @@ function parseDomains(text) {
     .map(s => s.replace(/^https?:\/\//, "").split("/")[0]);
 }
 
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return "0 KB";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+  if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + " MB";
+  return (bytes / 1073741824).toFixed(2) + " GB";
+}
+
 function nearestPreset(q) {
   return PRESETS.reduce((best, v) =>
     Math.abs(v - q) < Math.abs(best - q) ? v : best, PRESETS[0]);
@@ -35,7 +51,11 @@ function nearestPreset(q) {
 
 function setActivePreset(q) {
   const match = nearestPreset(q);
-  presetBtns.forEach(b => b.classList.toggle("active", Number(b.dataset.q) === match));
+  presetBtns.forEach(b => {
+    const active = Number(b.dataset.q) === match;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+  });
 }
 
 function showNudge() {
@@ -45,25 +65,52 @@ function showNudge() {
 // ── UI state ──────────────────────────────────────────────────────────────────
 
 function applyUI(d) {
-  enabledEl.checked   = !!d.enabled;
-  grayscaleEl.checked = !!d.grayscale;
+  const enabled = !!d.enabled;
+  const grayscale = !!d.grayscale;
+  enabledEl.checked = enabled;
+  enabledEl.setAttribute("aria-checked", enabled ? "true" : "false");
+  grayscaleEl.checked = grayscale;
+  grayscaleEl.setAttribute("aria-checked", grayscale ? "true" : "false");
   setActivePreset(d.quality ?? DEFAULTS.quality);
-  updateEnabledUI(!!d.enabled);
+  updateEnabledUI(enabled);
 }
 
 function updateEnabledUI(enabled) {
-  // Only the compression-settings card dims — the enable toggle itself is in a
-  // separate card above and stays fully interactive at all times.
   ctrlCard.classList.toggle("card-dim", !enabled);
   headerSub.textContent = enabled ? "Active" : "Disabled";
+}
+
+// ── Telemetry / Stats ─────────────────────────────────────────────────────────
+
+async function loadStats() {
+  const s = await chrome.storage.local.get({ stats: { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 } });
+  const st = s.stats || {};
+  const processed = st.filesProcessed || 0;
+  const saved = st.bytesSaved || 0;
+  const total = st.bytesProcessed || 0;
+  const pct = total > 0 ? Math.round((saved / total) * 100) : 0;
+
+  if (statOptimizedEl) statOptimizedEl.textContent = processed.toLocaleString();
+  if (statSavedEl)     statSavedEl.textContent     = formatBytes(saved);
+  if (statReductionEl) statReductionEl.textContent = pct + "%";
+  if (statTodayEl)     statTodayEl.textContent     = formatBytes(saved);
+  if (statSessionEl)   statSessionEl.textContent   = formatBytes(saved);
+}
+
+if (resetStatsBtn) {
+  resetStatsBtn.addEventListener("click", async () => {
+    await chrome.storage.local.set({ stats: { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 } });
+    await loadStats();
+  });
 }
 
 // ── Load ──────────────────────────────────────────────────────────────────────
 
 async function load() {
-  const d = await chrome.storage.sync.get(DEFAULTS);
+  const d = await chrome.storage.local.get(DEFAULTS);
   applyUI(d);
   loadSiteUI(d);
+  await loadStats();
 }
 load();
 
@@ -71,17 +118,18 @@ load();
 
 enabledEl.addEventListener("change", async () => {
   const enabled = enabledEl.checked;
-  await chrome.storage.sync.set({ enabled });
+  enabledEl.setAttribute("aria-checked", enabled ? "true" : "false");
+  await chrome.storage.local.set({ enabled });
   updateEnabledUI(enabled);
-  loadSiteUI(await chrome.storage.sync.get(DEFAULTS));
+  loadSiteUI(await chrome.storage.local.get(DEFAULTS));
 });
 
 // ── Grayscale ─────────────────────────────────────────────────────────────────
-// Grayscale is applied server-side by the proxy (bw param). Images already on
-// the page can't change without a reload.
 
 grayscaleEl.addEventListener("change", async () => {
-  await chrome.storage.sync.set({ grayscale: grayscaleEl.checked });
+  const grayscale = grayscaleEl.checked;
+  grayscaleEl.setAttribute("aria-checked", grayscale ? "true" : "false");
+  await chrome.storage.local.set({ grayscale });
   showNudge();
 });
 
@@ -89,9 +137,12 @@ grayscaleEl.addEventListener("change", async () => {
 
 presetBtns.forEach(btn => {
   btn.addEventListener("click", async () => {
-    presetBtns.forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    await chrome.storage.sync.set({ quality: Number(btn.dataset.q) });
+    presetBtns.forEach(b => {
+      const isTarget = b === btn;
+      b.classList.toggle("active", isTarget);
+      b.setAttribute("aria-pressed", isTarget ? "true" : "false");
+    });
+    await chrome.storage.local.set({ quality: Number(btn.dataset.q) });
     showNudge();
   });
 });
@@ -116,12 +167,18 @@ async function loadSiteUI(d) {
   if (!tab?.url) {
     siteNameEl.textContent = "No active tab";
     excludeBtn.disabled = true;
+    excludeBtn.setAttribute("aria-label", "No active web tab");
     return;
   }
 
   let parsed;
   try { parsed = new URL(tab.url); }
-  catch { siteNameEl.textContent = "Unknown"; excludeBtn.disabled = true; return; }
+  catch {
+    siteNameEl.textContent = "Unknown";
+    excludeBtn.disabled = true;
+    excludeBtn.setAttribute("aria-label", "Unknown page");
+    return;
+  }
 
   currentIsWeb = parsed.protocol === "http:" || parsed.protocol === "https:";
   currentHost  = parsed.hostname.toLowerCase();
@@ -131,6 +188,7 @@ async function loadSiteUI(d) {
     sitePillEl.style.display = "none";
     excludeBtn.textContent = "Not a web page";
     excludeBtn.disabled = true;
+    excludeBtn.setAttribute("aria-label", "Cannot exclude non-web page");
     return;
   }
 
@@ -143,9 +201,11 @@ async function loadSiteUI(d) {
     sitePillEl.className   = "site-pill excluded";
     sitePillEl.style.display = "";
     excludeBtn.textContent = "✕ Remove exclusion";
+    excludeBtn.setAttribute("aria-label", `Remove exclusion for active site: ${currentHost}`);
   } else {
     sitePillEl.style.display = "none";
     excludeBtn.textContent = "Exclude this site";
+    excludeBtn.setAttribute("aria-label", `Exclude active site: ${currentHost}`);
   }
 }
 
@@ -153,26 +213,27 @@ async function loadSiteUI(d) {
 
 excludeBtn.addEventListener("click", async () => {
   if (!currentIsWeb || !currentHost) return;
-  const d    = await chrome.storage.sync.get(DEFAULTS);
+  const d    = await chrome.storage.local.get(DEFAULTS);
   const list = new Set(parseDomains(d.excludeDomains));
   if (list.has(currentHost)) list.delete(currentHost);
   else list.add(currentHost);
-  await chrome.storage.sync.set({ excludeDomains: Array.from(list).join(" ") });
-  loadSiteUI(await chrome.storage.sync.get(DEFAULTS));
+  await chrome.storage.local.set({ excludeDomains: Array.from(list).join(" ") });
+  loadSiteUI(await chrome.storage.local.get(DEFAULTS));
 });
 
 // ── Open settings page ────────────────────────────────────────────────────────
-// chrome.runtime.openOptionsPage() breaks on Kiwi/Cromite (popup opens as tab).
-// tabs.create() works everywhere.
 
 settingsBtn.addEventListener("click", () => {
   chrome.tabs.create({ url: chrome.runtime.getURL("options.html") })
     .catch(() => chrome.runtime.openOptionsPage?.());
 });
 
-// ── Sync with changes made on the settings page ───────────────────────────────
+// ── Sync with changes made on settings page or background ────────────────────
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "sync") return;
-  chrome.storage.sync.get(DEFAULTS, applyUI);
+  if (area !== "local") return;
+  chrome.storage.local.get(DEFAULTS, applyUI);
+  if ("stats" in changes) {
+    loadStats();
+  }
 });

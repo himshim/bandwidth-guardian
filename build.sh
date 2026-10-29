@@ -28,6 +28,9 @@ echo "Building Bandwidth Guardian v$VERSION..."
 INCLUDE=(
   manifest.json
   defaults.js
+  logger.js
+  proxy-provider.js
+  protocol.js
   service-worker.js
   content.js
   prehook.js

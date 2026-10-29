@@ -14,20 +14,16 @@
 //  the wrong URL. This causes silent failures on sites like tvguide.com where
 //  every image URL has query params.
 //
-//  The original MV2 extension used webRequest.onBeforeRequest + encodeURIComponent
-//  which has no this limitation. MV3 removed webRequestBlocking.
+//  Fix: image src rewriting is done cooperatively in content scripts (content.js
+//  and prehook.js) which CAN call encodeURIComponent.
 //
-//  Fix: image src rewriting is now done entirely in content scripts (content.js
-//  and prehook.js) which CAN call encodeURIComponent. This is the only correct
-//  approach in MV3.
-//
-//  DNR Rule 2 (CSP header stripping) is kept — it does not need URL encoding.
+//  DNR Rule 2 (CSP header stripping) is kept and scoped strictly to active proxy
+//  sessions (never stripped globally when proxy is unconfigured or domain excluded).
 //
 // ══════════════════════════════════════════════════════════════════════════════
 
 // Kiwi/Cromite do not support ES module service workers ("type": "module"),
 // so DEFAULTS is inlined here rather than imported from defaults.js.
-// Keep in sync with defaults.js if either file changes.
 const DEFAULTS = {
   enabled:         true,
   proxyBase:       "",
@@ -38,99 +34,204 @@ const DEFAULTS = {
   isWebpSupported: false,
 };
 
-// Rule 1 is no longer added, but we still remove it on every refresh so any
-// leftover rule from a previous version of the extension is cleaned up.
 const RULE_ID_REDIRECT = 1;  // legacy — removed, never re-added
 const RULE_ID_CSP      = 2;  // strips CSP headers so proxy images can load
 const ALL_RULE_IDS     = [RULE_ID_REDIRECT, RULE_ID_CSP];
 
-// ── Concurrency guard ─────────────────────────────────────────────────────────
-let refreshing     = false;
-let pendingRefresh = false;
+// ── In-Memory Metrics Accumulator & Debounced Storage Flushing ───────────────
+// Eliminates read-modify-write race conditions across concurrent image downloads
+let pendingStats = { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 };
+let flushTimeout = null;
 
-function refreshRules() {
-  if (refreshing) { pendingRefresh = true; return; }
-  refreshing = true;
-  doRefreshRules();
-  refreshing = false;
-  if (pendingRefresh) { pendingRefresh = false; refreshRules(); }
+async function flushStats() {
+  if (pendingStats.filesProcessed === 0) return;
+  const toFlush = { ...pendingStats };
+  pendingStats = { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 };
+
+  try {
+    const { stats = { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 } } =
+      await chrome.storage.local.get("stats");
+
+    stats.filesProcessed += toFlush.filesProcessed;
+    stats.bytesProcessed += toFlush.bytesProcessed;
+    stats.bytesSaved     += toFlush.bytesSaved;
+
+    await chrome.storage.local.set({ stats });
+  } catch (err) {
+    // If write fails, restore unwritten amounts
+    pendingStats.filesProcessed += toFlush.filesProcessed;
+    pendingStats.bytesProcessed += toFlush.bytesProcessed;
+    pendingStats.bytesSaved     += toFlush.bytesSaved;
+  }
+}
+
+function recordProxyMetric(bytesOriginal, bytesSaved) {
+  pendingStats.filesProcessed += 1;
+  pendingStats.bytesProcessed += bytesOriginal;
+  pendingStats.bytesSaved     += bytesSaved;
+
+  if (!flushTimeout) {
+    flushTimeout = setTimeout(() => {
+      flushTimeout = null;
+      flushStats();
+    }, 1200);
+  }
 }
 
 // ── WebP detection ────────────────────────────────────────────────────────────
-// Uses a callback so no async/await is needed at the call site.
-function checkWebpSupport(callback) {
-  if (!self.createImageBitmap) { callback(false); return; }
+async function checkWebpSupport() {
+  if (!self.createImageBitmap) return false;
   try {
-    var webpData = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
-    fetch(webpData)
-      .then(function(r) { return r.blob(); })
-      .then(function(blob) { return self.createImageBitmap(blob); })
-      .then(function() { callback(true); })
-      .catch(function() { callback(false); });
-  } catch(e) { callback(false); }
+    const webpData = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+    const r = await fetch(webpData);
+    const blob = await r.blob();
+    await self.createImageBitmap(blob);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-// ── Local settings mirror ─────────────────────────────────────────────────────
-// Content scripts read from storage.local (key "bhOpts") rather than
-// storage.sync. Local reads take ~5 ms vs ~30-80 ms for sync — every ms saved
-// here is a window where the browser might start fetching an original image
-// before prehook can intercept it. The service worker keeps bhOpts current.
-function mirrorToLocal() {
-  chrome.storage.sync.get(DEFAULTS, opts => {
-    chrome.storage.local.set({ bhOpts: opts });
+// ── Async DNR Concurrency Queue ───────────────────────────────────────────────
+let refreshChain = Promise.resolve();
+
+function refreshRules() {
+  refreshChain = refreshChain
+    .then(doRefreshRules)
+    .catch(err => console.error("DNR rule refresh error:", err));
+}
+
+async function doRefreshRules() {
+  const opts = await chrome.storage.local.get(DEFAULTS);
+  const removeRuleIds = ALL_RULE_IDS;
+
+  // Only strip CSP if extension is enabled AND proxyBase is actually configured
+  if (!opts.enabled || !opts.proxyBase?.trim()) {
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+    return;
+  }
+
+  const excluded = parseDomains(opts.excludeDomains);
+
+  // Rule 2: Strip CSP headers so proxy-domain images aren't blocked by the page
+  const addRules = [{
+    id: RULE_ID_CSP,
+    priority: 1,
+    action: {
+      type: "modifyHeaders",
+      responseHeaders: [
+        { header: "content-security-policy",             operation: "remove" },
+        { header: "content-security-policy-report-only", operation: "remove" }
+      ]
+    },
+    condition: {
+      resourceTypes: ["main_frame", "sub_frame"],
+      ...(excluded.length > 0 ? { excludedRequestDomains: excluded } : {})
+    }
+  }];
+
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+}
+
+// ── Extension icon ────────────────────────────────────────────────────────────
+async function updateIcon() {
+  const { enabled = DEFAULTS.enabled } = await chrome.storage.local.get("enabled");
+  const path = enabled
+    ? { 16: "icons/icon-16.png", 32: "icons/icon-32.png", 48: "icons/icon-48.png", 128: "icons/icon-128.png" }
+    : { 16: "icons/icon-16-disabled.png", 32: "icons/icon-32-disabled.png", 48: "icons/icon-48-disabled.png", 128: "icons/icon-128-disabled.png" };
+  await chrome.action.setIcon({ path }).catch(() => {});
+}
+
+// ── Context Menu (Created strictly onInstalled) ───────────────────────────────
+function setupContextMenu() {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: "toggle-domain-exclude",
+      title: "Toggle proxy exclusion for this site",
+      contexts: ["page", "action"]
+    }, () => {
+      if (chrome.runtime.lastError) {}
+    });
   });
 }
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
+chrome.runtime.onInstalled.addListener(async () => {
+  const existing = await chrome.storage.local.get(null);
+  const toInit = {};
+  for (const [k, v] of Object.entries(DEFAULTS)) {
+    if (!(k in existing)) toInit[k] = v;
+  }
+  if (!("stats" in existing)) {
+    toInit.stats = { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 };
+  }
+  toInit.isWebpSupported = await checkWebpSupport();
+  if (Object.keys(toInit).length > 0) {
+    await chrome.storage.local.set(toInit);
+  }
 
-chrome.runtime.onInstalled.addListener(function() {
-  chrome.storage.sync.get(DEFAULTS, function(d) { chrome.storage.sync.set(d); });
-  chrome.storage.local.get(
-    { stats: { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 } },
-    function(d) { chrome.storage.local.set(d); }
-  );
-  checkWebpSupport(function(isWebpSupported) {
-    chrome.storage.sync.set({ isWebpSupported: isWebpSupported });
-    mirrorToLocal();
-    refreshRules();
-    updateIcon();
-  });
+  setupContextMenu();
+  refreshRules();
+  await updateIcon();
 });
 
-chrome.runtime.onStartup.addListener(function() {
-  checkWebpSupport(function(isWebpSupported) {
-    chrome.storage.sync.set({ isWebpSupported: isWebpSupported });
-    mirrorToLocal();
-    refreshRules();
-    updateIcon();
-  });
+chrome.runtime.onStartup.addListener(async () => {
+  refreshRules();
+  await updateIcon();
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "sync") return;
-  mirrorToLocal();
-  refreshRules();
-  if ("enabled" in changes || "excludeDomains" in changes) updateIcon();
+  if (area !== "local") return;
+  if ("enabled" in changes || "proxyBase" in changes || "excludeDomains" in changes) {
+    refreshRules();
+    updateIcon();
+  }
 });
 
-mirrorToLocal();
+// Alarm for flushing stats and keepalive hygiene
+chrome.alarms?.create("flush-stats", { periodInMinutes: 1 });
+chrome.alarms?.onAlarm.addListener(alarm => {
+  if (alarm.name === "flush-stats") flushStats();
+});
+
+// Top-level listener registrations
 refreshRules();
 updateIcon();
 
-// ── Extension icon ────────────────────────────────────────────────────────────
-function updateIcon() {
-  chrome.storage.sync.get({ enabled: DEFAULTS.enabled }, d => {
-    const on = d.enabled;
-    const path = on
-      ? { 16: "icons/icon-16.png", 32: "icons/icon-32.png", 48: "icons/icon-48.png", 128: "icons/icon-128.png" }
-      : { 16: "icons/icon-16-disabled.png", 32: "icons/icon-32-disabled.png", 48: "icons/icon-48-disabled.png", 128: "icons/icon-128-disabled.png" };
-    chrome.action.setIcon({ path }).catch?.(() => {});
-  });
-}
+// ── Context Menu Click Handler with User Confirmation (Rule 9) ────────────────
+chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== "toggle-domain-exclude") return;
+  const targetUrl = info.pageUrl || tab?.url;
+  if (!targetUrl) return;
+  let parsed;
+  try { parsed = new URL(targetUrl); } catch { return; }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+  const host = parsed.hostname.toLowerCase();
+
+  const d = await chrome.storage.local.get(DEFAULTS);
+  const list = new Set(parseDomains(d.excludeDomains));
+  const nowExcluded = !list.has(host);
+
+  if (nowExcluded) list.add(host);
+  else list.delete(host);
+
+  await chrome.storage.local.set({ excludeDomains: Array.from(list).join(" ") });
+
+  // Visual Confirmation Feedback: Badge Flash
+  if (tab?.id) {
+    await chrome.action.setBadgeText({ tabId: tab.id, text: nowExcluded ? "OFF" : "ON" }).catch(() => {});
+    await chrome.action.setBadgeBackgroundColor({
+      tabId: tab.id,
+      color: nowExcluded ? "#E53E3E" : "#16A34A"
+    }).catch(() => {});
+    setTimeout(() => {
+      chrome.action.setBadgeText({ tabId: tab.id, text: "" }).catch(() => {});
+    }, 2000);
+  }
+});
 
 // ── Stats via webRequest response headers ─────────────────────────────────────
-// Reads x-bytes-saved and x-original-size from proxy responses.
-// Non-blocking — only observes, never delays requests.
 function getHeaderInt(headers, name) {
   if (!Array.isArray(headers)) return false;
   const h = headers.find(h => h.name.toLowerCase() === name.toLowerCase());
@@ -153,59 +254,10 @@ function onProxyCompleted({ responseHeaders, fromCache }) {
   const bytesOriginal = getHeaderInt(responseHeaders, "x-original-size");
   if (bytesSaved === false || bytesOriginal === false) return;
 
-  chrome.storage.local.get(
-    { stats: { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 } },
-    d => {
-      const s = d.stats || { filesProcessed: 0, bytesProcessed: 0, bytesSaved: 0 };
-      s.filesProcessed += 1;
-      s.bytesProcessed += bytesOriginal;
-      s.bytesSaved     += bytesSaved;
-      chrome.storage.local.set({ stats: s });
-    }
-  );
-}
-
-// ── DNR rules ─────────────────────────────────────────────────────────────────
-// Only Rule 2 (CSP stripping) is active. Rule 1 (redirect) is intentionally
-// not added — see top-of-file explanation.
-//
-// Uses callback form throughout — the Promise-returning form of chrome APIs
-// (e.g. await chrome.storage.sync.get()) is not available in classic
-// (non-module) service workers on Kiwi/Cromite and causes Status code: 2.
-
-function doRefreshRules() {
-  chrome.storage.sync.get(DEFAULTS, function(opts) {
-    var removeRuleIds = ALL_RULE_IDS;
-
-    if (!opts.enabled) {
-      chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: removeRuleIds });
-      return;
-    }
-
-    // Rule 2: Strip CSP headers so proxy-domain images aren't blocked by the page.
-    var addRules = [{
-      id: RULE_ID_CSP,
-      priority: 1,
-      action: {
-        type: "modifyHeaders",
-        responseHeaders: [
-          { header: "content-security-policy",             operation: "remove" },
-          { header: "content-security-policy-report-only", operation: "remove" }
-        ]
-      },
-      condition: { resourceTypes: ["main_frame", "sub_frame"] }
-    }];
-
-    chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: removeRuleIds, addRules: addRules });
-  });
+  recordProxyMetric(bytesOriginal, bytesSaved);
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function hostnameOf(u) {
-  try { return new URL(u).hostname.toLowerCase(); } catch { return ""; }
-}
-
 function parseDomains(text) {
   return String(text || "")
     .split(/[,\s]+/)

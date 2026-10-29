@@ -1,44 +1,47 @@
-// Bandwidth Guardian — prehook (runs at document_start)
-// Intercepts <img src>, srcset, and new Image() assignments to prevent the
-// original full-resolution images from ever being downloaded.
-// Logic is unchanged from the original; only comments and the typo are fixed.
+// Bandwidth Guardian — prehook (runs in MAIN world at document_start)
+// Intercepts <img src>, srcset, and new Image() assignments in the webpage's
+// execution context to prevent original full-resolution images from downloading.
 
 (() => {
-  // ── KEEP IN SYNC WITH defaults.js ──────────────────────────────────────────
-  // Content scripts cannot use ES module imports, so defaults are inlined here.
   const defaults = {
     enabled:         true,
     proxyBase:       "",
     quality:         40,
-    grayscale:       true,   // matches original convertBw: true
+    grayscale:       true,
     maxWidth:        1920,
     excludeDomains:  "google.com gstatic.com",
     isWebpSupported: false
   };
-  // ──────────────────────────────────────────────────────────────────────────
 
-  let opts = null;        // loaded options (null until storage responds)
-  let ready = false;      // true once options have loaded
+  let opts = null;
+  let ready = false;
+  let excludedSet = null;
   const pending = new Set(); // <img> elements waiting for opts to be ready
 
   const safeURL = u => { try { return new URL(u); } catch { return null; } };
-  const toDomainSet = text => new Set(
-    String(text || "")
-      .split(/[, \n\r\t]+/)
-      .map(s => s.trim().toLowerCase())
-      .filter(Boolean)
-      .map(s => s.replace(/^https?:\/\//, "").split("/")[0])
-  );
+
+  function toDomainSet(text) {
+    return new Set(
+      String(text || "")
+        .split(/[, \n\r\t]+/)
+        .map(s => s.trim().toLowerCase())
+        .filter(Boolean)
+        .map(s => s.replace(/^https?:\/\//, "").split("/")[0])
+    );
+  }
+
+  function updateExcludedSet() {
+    excludedSet = toDomainSet(opts?.excludeDomains);
+  }
+
   const isHttp = u => /^https?:\/\//i.test(u);
 
   function buildProxyUrl(orig) {
-    if (!opts || !opts.proxyBase || !isHttp(orig)) return orig;
+    if (!opts || !opts.enabled || !opts.proxyBase || !isHttp(orig)) return orig;
     const base = opts.proxyBase.trim();
     if (!base) return orig;
     const sep = base.includes("?") ? "&" : "?";
-    // jpeg=1 when WebP not supported — mirrors original: jpeg=${isWebpSupported ? 0 : 1}
     const jpeg = opts.isWebpSupported ? "0" : "1";
-    // bw= always sent as 0 or 1 — mirrors original: bw=${convertBw ? 1 : 0}
     const bw   = opts.grayscale ? "1" : "0";
     const parts = [
       "url="     + encodeURIComponent(orig),
@@ -51,21 +54,23 @@
   }
 
   function excludedHost(host) {
-    if (!opts) return false;
-    const ex = toDomainSet(opts.excludeDomains);
-    return ex.has(host.toLowerCase());
+    if (!excludedSet || !host) return false;
+    const h = host.toLowerCase();
+    for (const d of excludedSet) {
+      if (h === d || h.endsWith("." + d)) return true;
+    }
+    return false;
   }
 
-  // Flush any <img> elements that were queued before opts loaded.
   function flushPending() {
     for (const img of Array.from(pending)) {
       pending.delete(img);
       try {
         const orig = img.dataset.bhPendingSrc;
         if (orig) {
+          delete img.dataset.bhPendingSrc;
           const u = safeURL(orig);
-          if (u && !excludedHost(u.hostname)) {
-            img.removeAttribute("data-bh-pending-src");
+          if (opts?.enabled && opts?.proxyBase && u && !excludedHost(u.hostname)) {
             nativeSetSrc(img, buildProxyUrl(orig));
           } else {
             nativeSetSrc(img, orig);
@@ -73,56 +78,55 @@
         }
         const pendingSrcset = img.dataset.bhPendingSrcset;
         if (pendingSrcset) {
-          img.removeAttribute("data-bh-pending-srcset");
-          nativeSetSrcset(img, rewriteSrcset(pendingSrcset));
+          delete img.dataset.bhPendingSrcset;
+          if (opts?.enabled && opts?.proxyBase) {
+            nativeSetSrcset(img, rewriteSrcset(pendingSrcset));
+          } else {
+            nativeSetSrcset(img, pendingSrcset);
+          }
         }
       } catch {}
     }
   }
 
-  // Try storage.local first (bhOpts mirror written by the service worker, ~5 ms).
-  // If bhOpts is missing — fresh install, service worker not yet run, or browser
-  // restart before onStartup fired — fall back to storage.sync so we never
-  // silently use empty defaults and let original images through.
-  chrome.storage.local.get({ bhOpts: null }, d => {
-    if (d.bhOpts) {
-      opts = d.bhOpts;
+  function applyConfig(cfg) {
+    if (!cfg) return;
+    opts = { ...defaults, ...cfg };
+    ready = true;
+    updateExcludedSet();
+    flushPending();
+  }
+
+  // Fallback safety: if config bridge doesn't arrive within 350ms, flush original URLs
+  setTimeout(() => {
+    if (!ready) {
+      opts = { ...defaults, enabled: false };
       ready = true;
       flushPending();
-    } else {
-      chrome.storage.sync.get(defaults, synced => {
-        opts = synced;
-        ready = true;
-        flushPending();
-        // Write the mirror so subsequent pages load fast
-        chrome.storage.local.set({ bhOpts: synced });
-      });
     }
+  }, 350);
+
+  // Read config stamped on documentElement by content.js (Isolated World)
+  try {
+    const raw = document.documentElement?.dataset?.bwgConfig;
+    if (raw) applyConfig(JSON.parse(raw));
+  } catch {}
+
+  // Listen for config events from content.js
+  window.addEventListener("__bwg_config_ready__", e => {
+    if (e.detail) applyConfig(e.detail);
+  }, { once: true });
+
+  window.addEventListener("__bwg_config_update__", e => {
+    if (e.detail) applyConfig(e.detail);
   });
 
-  // Stay current when settings change.
-  // Primary: local area (bhOpts mirror, instant).
-  // Fallback: sync area — catches changes when the service worker is inactive
-  // or not supported (Kiwi/Cromite).
-  chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area === "local" && changes.bhOpts) {
-      opts = changes.bhOpts.newValue || defaults;
-      ready = true;
-    } else if (area === "sync") {
-      chrome.storage.sync.get(defaults, synced => {
-        opts = synced;
-        ready = true;
-        chrome.storage.local.set({ bhOpts: synced });
-      });
-    }
-  });
-
-  // Capture native property descriptors BEFORE we patch them
+  // Capture native property descriptors BEFORE patching
   const imgProto = HTMLImageElement.prototype;
   const srcDesc = Object.getOwnPropertyDescriptor(imgProto, "src");
   const srcsetDesc = Object.getOwnPropertyDescriptor(imgProto, "srcset");
   const setAttr = Element.prototype.setAttribute;
-  const sourceProto = HTMLSourceElement?.prototype;
+  const sourceProto = typeof HTMLSourceElement !== "undefined" ? HTMLSourceElement.prototype : null;
   const sourceSrcsetDesc = sourceProto ? Object.getOwnPropertyDescriptor(sourceProto, "srcset") : null;
 
   function nativeSetSrc(el, v) { srcDesc.set.call(el, v); }
@@ -130,7 +134,7 @@
   function nativeSourceSetSrcset(el, v) { sourceSrcsetDesc?.set?.call(el, v); }
 
   function rewriteSrcset(ss) {
-    if (!ss) return ss;
+    if (!ss || !opts || !opts.enabled || !opts.proxyBase) return ss;
     return ss.split(",").map(part => {
       const m = part.trim().match(/^(\S+)(\s+.+)?$/);
       if (!m) return part;
@@ -138,8 +142,7 @@
       const desc = m[2] || "";
       if (!isHttp(url)) return part;
       const u = safeURL(url);
-      if (!u) return part;
-      if (opts && excludedHost(u.hostname)) return part;
+      if (!u || excludedHost(u.hostname)) return part;
       return buildProxyUrl(url) + desc;
     }).join(", ");
   }
@@ -148,9 +151,11 @@
     if (!isHttp(original)) return original;
     const u = safeURL(original);
     if (!u) return original;
-    if (opts && excludedHost(u.hostname)) return original;
-    if (!ready || !opts || !opts.proxyBase) {
-      return null; // signal to queue this element
+    if (!ready) {
+      return null; // queue until config arrives
+    }
+    if (!opts || !opts.enabled || !opts.proxyBase || excludedHost(u.hostname)) {
+      return original;
     }
     return buildProxyUrl(original);
   }
@@ -159,7 +164,10 @@
   Object.defineProperty(imgProto, "src", {
     configurable: true,
     enumerable: srcDesc.enumerable,
-    get: srcDesc.get,
+    get() {
+      // Transparent getter: return assigned URL rather than "about:blank" when pending
+      return this.dataset.bhPendingSrc || srcDesc.get.call(this);
+    },
     set(value) {
       try {
         const decided = decideSrc(String(value));
@@ -168,6 +176,7 @@
           pending.add(this);
           nativeSetSrc(this, "about:blank");
         } else {
+          delete this.dataset.bhPendingSrc;
           nativeSetSrc(this, decided);
         }
       } catch {
@@ -181,15 +190,18 @@
     Object.defineProperty(imgProto, "srcset", {
       configurable: true,
       enumerable: srcsetDesc.enumerable,
-      get: srcsetDesc.get,
+      get() {
+        return this.dataset.bhPendingSrcset || srcsetDesc.get?.call(this) || "";
+      },
       set(value) {
         try {
           const v = String(value || "");
-          if (!ready || !opts || !opts.proxyBase) {
+          if (!ready) {
             this.dataset.bhPendingSrcset = v;
             pending.add(this);
             nativeSetSrcset(this, "");
           } else {
+            delete this.dataset.bhPendingSrcset;
             nativeSetSrcset(this, rewriteSrcset(v));
           }
         } catch {
@@ -204,13 +216,16 @@
     Object.defineProperty(sourceProto, "srcset", {
       configurable: true,
       enumerable: sourceSrcsetDesc.enumerable,
-      get: sourceSrcsetDesc.get,
+      get() {
+        return this.dataset.bhPendingSrcset || sourceSrcsetDesc.get?.call(this) || "";
+      },
       set(value) {
         try {
           const v = String(value || "");
-          if (!ready || !opts || !opts.proxyBase) {
+          if (!ready) {
             this.dataset.bhPendingSrcset = v;
           } else {
+            delete this.dataset.bhPendingSrcset;
             nativeSourceSetSrcset(this, rewriteSrcset(v));
           }
         } catch {
@@ -220,7 +235,7 @@
     });
   }
 
-  // ── Patch Element.prototype.setAttribute for attribute-based src assignment ─
+  // ── Patch Element.prototype.setAttribute ───────────────────────────────────
   Element.prototype.setAttribute = function(name, value) {
     try {
       const n = String(name).toLowerCase();
@@ -232,23 +247,26 @@
             pending.add(this);
             return setAttr.call(this, "src", "about:blank");
           }
+          delete this.dataset.bhPendingSrc;
           return setAttr.call(this, "src", decided);
         } else if (n === "srcset") {
           const v = String(value || "");
-          if (!ready || !opts || !opts.proxyBase) {
+          if (!ready) {
             this.dataset.bhPendingSrcset = v;
             pending.add(this);
             return setAttr.call(this, "srcset", "");
           }
+          delete this.dataset.bhPendingSrcset;
           return setAttr.call(this, "srcset", rewriteSrcset(v));
         }
       }
-      if (this instanceof HTMLSourceElement && n === "srcset") {
+      if (typeof HTMLSourceElement !== "undefined" && this instanceof HTMLSourceElement && n === "srcset") {
         const v = String(value || "");
-        if (!ready || !opts || !opts.proxyBase) {
+        if (!ready) {
           this.dataset.bhPendingSrcset = v;
           return setAttr.call(this, "srcset", v);
         }
+        delete this.dataset.bhPendingSrcset;
         return setAttr.call(this, "srcset", rewriteSrcset(v));
       }
     } catch {}
@@ -256,11 +274,9 @@
   };
 
   // ── Patch Image() constructor ──────────────────────────────────────────────
-  // new Image().src = "..." also goes through the patched src setter above.
   const NativeImage = window.Image;
   function PatchedImage(width, height) {
-    const img = new NativeImage(width, height);
-    return img;
+    return new NativeImage(width, height);
   }
   PatchedImage.prototype = NativeImage.prototype;
   Object.defineProperty(window, "Image", { configurable: true, writable: true, value: PatchedImage });

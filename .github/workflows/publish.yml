@@ -1,0 +1,111 @@
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: 'Create as draft release'
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: 'Create as pre-release'
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  publish:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Test Suites
+        run: |
+          node test-health-check.js
+          node test-proxy-provider.js
+
+      - name: Extract Version
+        id: meta
+        run: |
+          VERSION=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "tag=v${VERSION}" >> $GITHUB_OUTPUT
+
+      - name: Deterministic Build Pipeline
+        run: |
+          python build.py
+
+      - name: Generate Checksums & Release Notes
+        id: release_notes
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          REL_ZIP="bandwidth-guardian-${VER}.zip"
+          SRC_ZIP="bandwidth-guardian-source.zip"
+          
+          REL_HASH=$(sha256sum "${REL_ZIP}" | cut -d ' ' -f 1)
+          SRC_HASH=$(sha256sum "${SRC_ZIP}" | cut -d ' ' -f 1)
+          
+          cat <<EOF > RELEASE_NOTES.md
+          ## Bandwidth Guardian v${VER}
+
+          A Manifest V3 data-saving extension for Chromium browsers that compresses images through your self-hosted proxy before loading.
+
+          ### Assets & Integrity Checksums (SHA-256)
+
+          | File | Description | SHA-256 Checksum |
+          |---|---|---|
+          | \`${REL_ZIP}\` | Unpacked Extension Bundle | \`${REL_HASH}\` |
+          | \`${SRC_ZIP}\` | Full Source Code Archive | \`${SRC_HASH}\` |
+
+          ### Verification Instructions
+
+          Verify the integrity of downloaded zip files on Linux/macOS:
+          \`\`\`bash
+          sha256sum ${REL_ZIP}
+          \`\`\`
+          Or on Windows (PowerShell):
+          \`\`\`powershell
+          Get-FileHash -Algorithm SHA256 ${REL_ZIP}
+          \`\`\`
+
+          ### Installation
+          1. Download and extract \`${REL_ZIP}\` to a permanent location.
+          2. Navigate to \`chrome://extensions\` (or \`kiwi://extensions\`).
+          3. Enable **Developer mode** in the upper right corner.
+          4. Click **Load unpacked** and select the extracted folder.
+          EOF
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Bandwidth Guardian v${{ steps.meta.outputs.version }}"
+          tag_name: "${{ steps.meta.outputs.tag }}"
+          body_path: RELEASE_NOTES.md
+          draft: ${{ github.event.inputs.draft || false }}
+          prerelease: ${{ github.event.inputs.prerelease || false }}
+          files: |
+            bandwidth-guardian-${{ steps.meta.outputs.version }}.zip
+            bandwidth-guardian-source.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

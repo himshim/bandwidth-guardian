@@ -1,0 +1,29 @@
+# AI agent tooling, skills, and scratch data
+.agents/
+.gemini/
+skills-lock.json
+
+# Dependencies
+node_modules/
+
+# Built release archives (distributed via GitHub Releases, not checked into git)
+*.zip
+
+# Operating System & IDE metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Python & execution cache
+__pycache__/
+*.py[cod]
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+.temp/
+tmp/

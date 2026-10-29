@@ -4,7 +4,7 @@
   "name": "__MSG_extensionName__",
   "short_name": "BW Guardian",
   "description": "__MSG_extensionDescription__",
-  "version": "0.0.1",
+  "version": "0.9.4",
 
   "action": {
     "default_popup": "popup.html",
@@ -28,9 +28,10 @@
 
   "permissions": [
     "storage",
-    "tabs",
+    "alarms",
     "declarativeNetRequestWithHostAccess",
-    "webRequest"
+    "webRequest",
+    "contextMenus"
   ],
   "host_permissions": ["<all_urls>"],
 
@@ -41,20 +42,16 @@
       "matches": ["<all_urls>"],
       "js": ["prehook.js"],
       "run_at": "document_start",
-      "all_frames": true
+      "all_frames": true,
+      "world": "MAIN"
     },
     {
       "matches": ["<all_urls>"],
       "js": ["content.js"],
-      "run_at": "document_start",
+      "run_at": "document_idle",
       "all_frames": true
     }
   ],
 
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "bandwidth-guardian@github.com",
-      "strict_min_version": "128.0"
-    }
-  }
+  "minimum_chrome_version": "128"
 }

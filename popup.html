@@ -5,225 +5,510 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Bandwidth Guardian</title>
   <style>
-    /* ── Brand palette — drawn from logo gradient ────────────────────────── */
+    /* ── High-End Agency Theme Tokens ────────────────────────────────────── */
     :root {
-      --brand-a:  #1a3e99;   /* deep navy  */
-      --brand-b:  #0891b2;   /* cyan-teal  */
-      --brand-c:  #16a34a;   /* guardian green */
+      --brand-a:  #1e40af;
+      --brand-b:  #0891b2;
+      --brand-c:  #16a34a;
       --grad: linear-gradient(135deg, var(--brand-a), var(--brand-b), var(--brand-c));
 
-      --bg:     #0b1120;
-      --card:   #111827;
-      --border: #1f2d45;
-      --text:   #e2e8f0;
-      --sub:    #64748b;
-      --blue:   #3b82f6;
-      --green:  #22c55e;
-      --red:    #ef4444;
-      --off:    #374151;
-      --r:      14px;
+      --bg:               #080c14;
+      --card:             rgba(15, 23, 42, 0.85);
+      --card-shadow:      0 4px 20px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      --border:           rgba(255, 255, 255, 0.08);
+      --surface-hover:    rgba(255, 255, 255, 0.04);
+      --text:             #f8fafc;
+      --sub:              #94a3b8;
+      --blue:             #38bdf8;
+      --green:            #4ade80;
+      --red:              #f87171;
+      --off:              #1e293b;
+      --nudge-text:       #f59e0b;
+      --nudge-bg:         rgba(245, 158, 11, 0.08);
+      --nudge-border:     rgba(245, 158, 11, 0.2);
+      --nudge-btn-bg:     rgba(245, 158, 11, 0.15);
+      --nudge-btn-border: rgba(245, 158, 11, 0.35);
+      --r:                14px;
+      --spring:           cubic-bezier(0.32, 0.72, 0, 1);
     }
+
     @media (prefers-color-scheme: light) {
       :root {
-        --bg:    #f0f6ff;
-        --card:  #ffffff;
-        --border:#cdd9ef;
-        --text:  #0f172a;
-        --sub:   #64748b;
-        --blue:  #1d4ed8;
-        --green: #15803d;
-        --red:   #dc2626;
-        --off:   #94a3b8;
+        --bg:               #f8fafc;
+        --card:             #ffffff;
+        --card-shadow:      0 4px 16px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+        --border:           rgba(0, 0, 0, 0.08);
+        --surface-hover:    rgba(0, 0, 0, 0.04);
+        --text:             #0f172a;
+        --sub:              #64748b;
+        --blue:             #0284c7;
+        --green:            #16a34a;
+        --red:              #dc2626;
+        --off:              #e2e8f0;
+        --nudge-text:       #92400e;
+        --nudge-bg:         rgba(245, 158, 11, 0.14);
+        --nudge-border:     rgba(217, 119, 6, 0.3);
+        --nudge-btn-bg:     rgba(217, 119, 6, 0.15);
+        --nudge-btn-border: rgba(217, 119, 6, 0.4);
       }
     }
+
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* ── Keyboard Accessibility Focus Visible Ring ────────────────────────── */
+    *:focus { outline: none; }
+    *:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
+    }
+    
     body {
       background: var(--bg);
       color: var(--text);
-      font: 14px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
-      min-width: 300px;
+      font-family: "SF Pro Display", "Geist Sans", system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      width: 350px;
+      min-height: 480px;
+      max-height: 540px;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      padding: 10px;
+      -webkit-font-smoothing: antialiased;
     }
+
     .wrap {
-      max-width: 360px;
+      max-width: 340px;
       margin: 0 auto;
-      padding: 10px 10px env(safe-area-inset-bottom, 10px);
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
     }
+
+    /* ── Card Container ─────────────────────────────────────────────────── */
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: var(--r);
       overflow: hidden;
+      box-shadow: var(--card-shadow);
+      backdrop-filter: blur(16px);
+      transition: opacity 0.2s ease, filter 0.2s ease;
     }
 
     /* ── Header ─────────────────────────────────────────────────────────── */
     .header {
       display: flex;
       align-items: center;
-      gap: 11px;
-      padding: 13px 14px;
+      gap: 12px;
+      padding: 14px 16px;
     }
+
     .shield {
-      width: 36px; height: 36px; flex-shrink: 0;
+      width: 38px;
+      height: 38px;
+      flex-shrink: 0;
+      filter: drop-shadow(0 2px 8px rgba(8, 145, 178, 0.3));
     }
+
     .header-title {
       font-weight: 800;
       font-size: 14px;
+      letter-spacing: -0.02em;
       background: var(--grad);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       background-clip: text;
-      letter-spacing: -.2px;
     }
-    .header-sub { font-size: 11px; color: var(--sub); margin-top: 1px; }
+
+    .header-sub {
+      font-size: 11px;
+      color: var(--sub);
+      font-weight: 500;
+      margin-top: 1px;
+    }
 
     /* ── Toggle rows ─────────────────────────────────────────────────────── */
     .toggle-row {
-      display: flex; align-items: center;
+      display: flex;
+      align-items: center;
       justify-content: space-between;
-      gap: 10px; padding: 13px 14px;
+      gap: 10px;
+      padding: 13px 16px;
       cursor: pointer;
       -webkit-tap-highlight-color: transparent;
       user-select: none;
       border-top: 1px solid var(--border);
+      transition: background 0.15s var(--spring);
     }
-    .toggle-row:first-child { border-top: none; }
-    .tr-label { font-weight: 600; font-size: 13px; }
-    .tr-hint  { font-size: 11px; color: var(--sub); margin-top: 1px; }
 
-    .switch {
-      -webkit-appearance: none; appearance: none;
-      flex-shrink: 0;
-      width: 46px; height: 26px;
-      border-radius: 999px;
-      background: var(--off);
-      border: none; outline: none; cursor: pointer;
-      position: relative;
-      transition: background .18s;
+    .toggle-row:first-child { border-top: none; }
+    .toggle-row:hover { background: var(--surface-hover); }
+
+    .tr-label {
+      font-weight: 600;
+      font-size: 13px;
+      letter-spacing: -0.01em;
     }
+
+    .tr-hint {
+      font-size: 11px;
+      color: var(--sub);
+      margin-top: 1px;
+    }
+
+    /* ── Switch knob ─────────────────────────────────────────────────────── */
+    .switch {
+      -webkit-appearance: none;
+      appearance: none;
+      flex-shrink: 0;
+      width: 44px;
+      height: 24px;
+      border-radius: 9999px;
+      background: var(--off);
+      border: 1px solid var(--border);
+      outline: none;
+      cursor: pointer;
+      position: relative;
+      transition: background 0.25s var(--spring), border-color 0.25s var(--spring);
+    }
+
     .switch::after {
       content: "";
-      position: absolute; top: 3px; left: 3px;
-      width: 20px; height: 20px; border-radius: 50%;
-      background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35);
-      transition: transform .18s cubic-bezier(.4,0,.2,1);
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+      transition: transform 0.25s var(--spring);
     }
-    .switch:checked { background: var(--brand-b); }
-    .switch:checked::after { transform: translateX(20px); }
 
-    .card-dim { opacity: .4; pointer-events: none; }
+    .switch:checked {
+      background: var(--brand-b);
+      border-color: rgba(8, 145, 178, 0.5);
+    }
 
-    /* ── Quality presets ─────────────────────────────────────────────────── */
+    .switch:checked::after {
+      transform: translateX(20px);
+    }
+
+    .card-dim {
+      opacity: 0.45;
+      pointer-events: none;
+      filter: grayscale(0.4);
+    }
+
+    /* ── Quality Presets ─────────────────────────────────────────────────── */
     .section-head {
-      font-size: 10px; font-weight: 700; color: var(--sub);
-      text-transform: uppercase; letter-spacing: .07em;
-      padding: 12px 14px 0;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--sub);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      padding: 14px 16px 4px;
     }
+
     .presets {
-      display: grid; grid-template-columns: repeat(3, 1fr);
-      gap: 6px; padding: 8px 14px 12px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 8px 16px 14px;
     }
+
     .preset {
-      -webkit-appearance: none; appearance: none;
-      border: 1.5px solid var(--border);
-      background: transparent; color: var(--text);
-      border-radius: 10px; padding: 8px 4px;
-      cursor: pointer; text-align: center;
-      transition: border-color .15s, background .15s;
+      -webkit-appearance: none;
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-hover);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 6px;
+      cursor: pointer;
+      text-align: center;
+      transition: transform 0.15s var(--spring), border-color 0.15s ease, background 0.15s ease;
       -webkit-tap-highlight-color: transparent;
     }
-    .preset .p-label { font-weight: 700; font-size: 13px; display: block; }
-    .preset .p-hint  { font-size: 10px; color: var(--sub); display: block; margin-top: 2px; }
+
+    .preset:hover {
+      background: var(--surface-hover);
+      filter: brightness(1.15);
+      border-color: rgba(8, 145, 178, 0.4);
+    }
+
+    .preset:active {
+      transform: scale(0.96);
+    }
+
+    .preset .p-label {
+      font-weight: 700;
+      font-size: 12.5px;
+      display: block;
+    }
+
+    .preset .p-hint {
+      font-size: 10px;
+      color: var(--sub);
+      display: block;
+      margin-top: 2px;
+    }
+
     .preset.active {
       border-color: var(--brand-b);
-      background: rgba(8,145,178,.12);
-      color: var(--brand-b);
+      background: rgba(8, 145, 178, 0.12);
+      color: var(--blue);
+      box-shadow: 0 0 12px rgba(8, 145, 178, 0.2);
     }
-    .preset.active .p-hint { color: inherit; opacity: .8; }
+
+    .preset.active .p-hint {
+      color: var(--blue);
+      opacity: 0.85;
+    }
 
     /* ── Reload nudge ────────────────────────────────────────────────────── */
     .nudge {
-      display: none;
-      align-items: center; gap: 8px;
-      padding: 9px 14px;
-      background: rgba(245,158,11,.10);
-      border-top: 1px solid rgba(245,158,11,.25);
-      font-size: 12px; color: #b45309;
-    }
-    @media (prefers-color-scheme: light) { .nudge { color: #92400e; } }
-    .nudge.show { display: flex; }
-    .nudge-btn {
-      -webkit-appearance: none; appearance: none;
-      margin-left: auto; flex-shrink: 0;
-      padding: 4px 10px; border-radius: 7px;
-      font-size: 11px; font-weight: 700; cursor: pointer;
-      border: 1px solid rgba(245,158,11,.4);
-      background: rgba(245,158,11,.15);
-      color: inherit;
+      max-height: 0;
+      opacity: 0;
+      overflow: hidden;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--nudge-bg);
+      border-top: 1px solid transparent;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--nudge-text);
+      transition: max-height 0.25s var(--spring), opacity 0.2s ease, padding 0.2s ease, border-color 0.2s ease;
     }
 
-    /* ── Site card ───────────────────────────────────────────────────────── */
+    .nudge.show {
+      max-height: 60px;
+      opacity: 1;
+      padding: 10px 16px;
+      border-top-color: var(--nudge-border);
+    }
+
+    .nudge-btn {
+      -webkit-appearance: none;
+      appearance: none;
+      margin-left: auto;
+      flex-shrink: 0;
+      padding: 5px 12px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      border: 1px solid var(--nudge-btn-border);
+      background: var(--nudge-btn-bg);
+      color: inherit;
+      transition: transform 0.15s var(--spring), background 0.15s ease;
+    }
+
+    .nudge-btn:hover { filter: brightness(1.15); }
+    .nudge-btn:active { transform: scale(0.95); }
+
+    /* ── Site row ────────────────────────────────────────────────────────── */
     .site-row {
-      display: flex; align-items: center;
-      gap: 8px; padding: 11px 14px;
-      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      font-size: 12.5px;
     }
+
+    .site-icon {
+      width: 16px;
+      height: 16px;
+      color: var(--sub);
+      flex-shrink: 0;
+    }
+
     .site-host {
-      flex: 1; font-weight: 600;
-      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      flex: 1;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
+
     .site-pill {
-      font-size: 10px; font-weight: 700;
-      padding: 2px 7px; border-radius: 999px; flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      flex-shrink: 0;
     }
-    .site-pill.excluded { background: rgba(239,68,68,.14); color: var(--red); }
+
+    .site-pill.excluded {
+      background: rgba(248, 113, 113, 0.12);
+      color: var(--red);
+      border: 1px solid rgba(248, 113, 113, 0.25);
+    }
 
     /* ── Buttons ─────────────────────────────────────────────────────────── */
-    .btn-row { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); }
-    .btn {
-      -webkit-appearance: none; appearance: none;
-      flex: 1; min-height: 42px;
-      display: flex; align-items: center; justify-content: center; gap: 5px;
-      border-radius: calc(var(--r) - 2px);
-      font-size: 12px; font-weight: 600; cursor: pointer;
-      border: 1px solid var(--border);
-      background: transparent; color: var(--text);
-      transition: opacity .12s, transform .1s;
-      -webkit-tap-highlight-color: transparent;
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      padding: 10px;
+      border-top: 1px solid var(--border);
     }
-    .btn:active  { transform: scale(.96); opacity: .75; }
+
+    .btn {
+      -webkit-appearance: none;
+      appearance: none;
+      flex: 1;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-hover);
+      color: var(--text);
+      transition: transform 0.15s var(--spring), background 0.15s ease, border-color 0.15s ease;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      filter: brightness(1.15);
+      border-color: rgba(8, 145, 178, 0.3);
+    }
+
+    .btn:active { transform: scale(0.975); }
+
+    .btn-icon-circle {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: transform 0.2s var(--spring), background 0.2s ease;
+    }
+
+    .btn:hover .btn-icon-circle {
+      transform: translate(2px, -1px) scale(1.05);
+      background: rgba(255, 255, 255, 0.15);
+    }
+
     .btn.primary {
       background: var(--grad);
-      border: none;
-      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(8, 145, 178, 0.25);
     }
-    .btn:disabled { opacity: .35; cursor: default; transform: none; }
+
+    .btn.primary:hover {
+      filter: brightness(1.08);
+      box-shadow: 0 6px 18px rgba(8, 145, 178, 0.35);
+    }
+
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+      transform: none;
+      box-shadow: none;
+    }
+
+    /* ── Stats Bento Matrix ──────────────────────────────────────────────── */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border);
+      background: rgba(8, 145, 178, 0.03);
+    }
+
+    .stat-box {
+      padding: 13px 8px;
+      text-align: center;
+      border-right: 1px solid var(--border);
+    }
+
+    .stat-box:last-child { border-right: none; }
+
+    .stat-num {
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--blue);
+      letter-spacing: -0.03em;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--sub);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-top: 2px;
+    }
+
+    .stats-sub-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 16px;
+      font-size: 11px;
+      background: var(--card);
+    }
+
+    .stat-sub-item {
+      display: flex;
+      gap: 5px;
+    }
+
+    .sub-label { color: var(--sub); }
+    .sub-val { font-weight: 700; color: var(--text); }
+
+    .reset-link {
+      background: none;
+      border: none;
+      outline: none;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--red);
+      cursor: pointer;
+      opacity: 0.8;
+      transition: opacity 0.15s ease, transform 0.1s var(--spring);
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .reset-link:hover { opacity: 1; }
+    .reset-link:active { transform: scale(0.95); }
   </style>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap" role="main">
 
   <!-- Header card: shield + title + enable toggle -->
   <div class="card">
     <div class="header">
-      <!-- Shield SVG — mirrors the logo geometry -->
-      <svg class="shield" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <!-- Shield SVG — brand geometry -->
+      <svg class="shield" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <defs>
           <linearGradient id="g" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-            <stop offset="0%"   stop-color="#1a3e99"/>
+            <stop offset="0%"   stop-color="#1e40af"/>
             <stop offset="50%"  stop-color="#0891b2"/>
-            <stop offset="100%" stop-color="#22c55e"/>
+            <stop offset="100%" stop-color="#16a34a"/>
           </linearGradient>
         </defs>
-        <path d="M18 2 L33 8 L33 18 C33 26 26 32 18 34 C10 32 3 26 3 18 L3 8 Z"
-              fill="url(#g)" rx="2"/>
-        <!-- mountain -->
-        <polyline points="7,26 13,16 17,21 23,12 29,26"
-                  fill="none" stroke="white" stroke-width="1.8"
-                  stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
-        <!-- network dots + line -->
+        <path d="M18 2 L33 8 L33 18 C33 26 26 32 18 34 C10 32 3 26 3 18 L3 8 Z" fill="url(#g)" rx="2"/>
+        <polyline points="7,26 13,16 17,21 23,12 29,26" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" opacity="0.95"/>
         <line x1="10" y1="24" x2="19" y2="19" stroke="white" stroke-width="1.5" opacity="0.85"/>
         <line x1="19" y1="19" x2="27" y2="22" stroke="white" stroke-width="1.5" opacity="0.85"/>
         <circle cx="10" cy="24" r="2" fill="white" opacity="0.9"/>
@@ -231,47 +516,76 @@
         <circle cx="27" cy="22" r="2" fill="white" opacity="0.9"/>
       </svg>
       <div>
-        <div class="header-title">Bandwidth Guardian</div>
-        <div class="header-sub" id="headerSub">Loading…</div>
+        <h1 class="header-title">Bandwidth Guardian</h1>
+        <div class="header-sub" id="headerSub" aria-live="polite">Loading…</div>
       </div>
     </div>
 
-    <!-- Enable toggle — always interactive, never dimmed -->
+    <!-- Enable toggle — always interactive -->
     <label class="toggle-row" for="enabled">
       <div>
         <div class="tr-label">Enable compression</div>
         <div class="tr-hint">Route images through proxy</div>
       </div>
-      <input type="checkbox" id="enabled" class="switch">
+      <input type="checkbox" id="enabled" class="switch" role="switch" aria-label="Enable image compression">
     </label>
 
-    <!-- Reload nudge after changing grayscale or quality -->
-    <div class="nudge" id="nudge">
-      Reload the page to apply changes
-      <button class="nudge-btn" id="reloadBtn" type="button">Reload</button>
+    <!-- Reload nudge -->
+    <div class="nudge" id="nudge" role="status" aria-live="polite">
+      <span>Reload tab to apply changes</span>
+      <button class="nudge-btn" id="reloadBtn" type="button" aria-label="Reload active page">Reload</button>
     </div>
   </div>
 
-  <!-- Compression settings — dims when extension is off -->
+  <!-- Stats Card -->
+  <div class="card" id="statsCard" aria-label="Bandwidth savings statistics">
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-num" id="statOptimized">0</div>
+        <div class="stat-label">Images</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num" id="statSaved">0 KB</div>
+        <div class="stat-label">Saved</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num" id="statReduction">0%</div>
+        <div class="stat-label">Savings</div>
+      </div>
+    </div>
+    <div class="stats-sub-row">
+      <div class="stat-sub-item">
+        <span class="sub-label">Today:</span>
+        <span class="sub-val" id="statToday">0 KB</span>
+      </div>
+      <div class="stat-sub-item">
+        <span class="sub-label">Session:</span>
+        <span class="sub-val" id="statSession">0 KB</span>
+      </div>
+      <button id="resetStatsBtn" class="reset-link" type="button" aria-label="Reset telemetry statistics">Reset</button>
+    </div>
+  </div>
+
+  <!-- Compression settings -->
   <div class="card" id="ctrlCard">
     <label class="toggle-row" style="border-top:none" for="grayscale">
       <div>
         <div class="tr-label">Grayscale</div>
         <div class="tr-hint">B&amp;W images use less data</div>
       </div>
-      <input type="checkbox" id="grayscale" class="switch">
+      <input type="checkbox" id="grayscale" class="switch" role="switch" aria-label="Enable grayscale mode">
     </label>
-    <div class="section-head">Quality</div>
-    <div class="presets" id="qualityPresets">
-      <button class="preset" data-q="20" type="button">
+    <div class="section-head" id="qualityLabel">Quality</div>
+    <div class="presets" id="qualityPresets" role="group" aria-labelledby="qualityLabel">
+      <button class="preset" data-q="20" type="button" aria-label="Quality preset 20% - Small, saves most data">
         <span class="p-label">Small</span>
         <span class="p-hint">Saves most</span>
       </button>
-      <button class="preset" data-q="40" type="button">
+      <button class="preset" data-q="40" type="button" aria-label="Quality preset 40% - Normal, recommended">
         <span class="p-label">Normal</span>
         <span class="p-hint">Recommended</span>
       </button>
-      <button class="preset" data-q="80" type="button">
+      <button class="preset" data-q="80" type="button" aria-label="Quality preset 80% - Sharp, best quality">
         <span class="p-label">Sharp</span>
         <span class="p-hint">Best quality</span>
       </button>
@@ -281,19 +595,30 @@
   <!-- Current site -->
   <div class="card">
     <div class="site-row">
-      <span>🌐</span>
+      <svg class="site-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"/>
+        <line x1="2" y1="12" x2="22" y2="12"/>
+        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+      </svg>
       <span class="site-host" id="siteName">—</span>
       <span class="site-pill" id="sitePill" style="display:none"></span>
     </div>
     <div class="btn-row">
-      <button id="excludeBtn" class="btn" type="button">Exclude this site</button>
+      <button id="excludeBtn" class="btn" type="button" aria-label="Toggle exclusion for active site">Exclude this site</button>
     </div>
   </div>
 
-  <!-- Settings button -->
-  <div style="display:flex;gap:8px">
-    <button id="settingsBtn" class="btn primary" type="button" style="flex:1;min-height:42px">
-      ⚙ Settings
+  <!-- Settings CTA button -->
+  <div style="display:flex">
+    <button id="settingsBtn" class="btn primary" type="button" style="flex:1;min-height:44px" aria-label="Open settings options page">
+      <span>Settings</span>
+      <div class="btn-icon-circle" aria-hidden="true">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+          <polyline points="15 3 21 3 21 9"/>
+          <line x1="10" y1="14" x2="21" y2="3"/>
+        </svg>
+      </div>
     </button>
   </div>
 
